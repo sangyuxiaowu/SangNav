@@ -48,12 +48,11 @@ export default function App() {
   const [categories, setCategories] = useLocalStorage<NavCategory[]>('sangnav_categories', DEFAULT_CATEGORIES);
   const [engines, setEngines] = useLocalStorage<SearchEngine[]>('sangnav_engines', DEFAULT_SEARCH_ENGINES);
   const [settings, setSettings] = useLocalStorage<UserSettings>('sangnav_settings', DEFAULT_SETTINGS);
-  const [activeEngineId, setActiveEngineId] = useLocalStorage<string>(
-    'sangnav_active_engine',
-    settings.defaultEngineId || 'bing'
-  );
 
   // Runtime View State
+  const [temporaryEngineId, setActiveEngineId] = useState<string>('');
+  const activeEngineId = temporaryEngineId ||
+    (engines.find(engine => engine.enabled !== false) || engines[0])?.id || '';
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [searchFilterQuery, setSearchFilterQuery] = useState<string>('');
   const [isManageMode, setIsManageMode] = useState<boolean>(false);
@@ -117,6 +116,7 @@ export default function App() {
     setIsSecretLockModalOpen(false);
     setIsSecretSettingsModalOpen(false);
     setSearchFilterQuery('');
+    setActiveEngineId('');
   }, [cloudState.workspaceUrl, cloudState.username]);
 
   // Weather State
@@ -525,7 +525,7 @@ export default function App() {
     setLinks(DEFAULT_LINKS);
     setEngines(DEFAULT_SEARCH_ENGINES);
     setSettings(DEFAULT_SETTINGS);
-    setActiveEngineId('bing');
+    setActiveEngineId('');
     setActiveCategoryId('all');
   };
 

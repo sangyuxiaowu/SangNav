@@ -106,7 +106,6 @@ export interface UserSettings {
   theme: ThemeMode;
   faviconProvider?: FaviconProvider;
   openInNewTab: boolean;
-  defaultEngineId: string;
   columnsCount: 3 | 4 | 5 | 6;
   showPinnedDock: boolean;
   showWeatherInHero: boolean;

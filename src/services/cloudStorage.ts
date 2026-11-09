@@ -147,7 +147,9 @@ export function readValue<T>(key: string, initialValue: T): T {
 
 export function writeValue<T>(key: string, value: T | ((previous: T) => T), initialValue: T) {
   if (state.status === 'connecting' && !isCloudActive()) return;
-  const next = typeof value === 'function' ? (value as (previous: T) => T)(readValue(key, initialValue)) : value;
+  const previous = readValue(key, initialValue);
+  const next = typeof value === 'function' ? (value as (previous: T) => T)(previous) : value;
+  if (semanticJson(next) === semanticJson(previous)) return;
   if (key === 'sangnav_search_history') {
     try { localStorage.setItem(`${key}:${draftKey || 'local'}`, JSON.stringify(next)); } catch {}
     emit();
@@ -613,6 +615,9 @@ cloudChannel()?.addEventListener('message', event => {
 window.addEventListener('beforeunload', event => {
   if (!isCloudActive() || !dirty) return;
   persistDraft();
+  if (!draftPersistenceFailed && !stagedPlan && !atomicPublish &&
+    !['conflict', 'unconfirmed'].includes(state.status) &&
+    changes().length === 0) return;
   event.preventDefault();
   event.returnValue = '';
 });

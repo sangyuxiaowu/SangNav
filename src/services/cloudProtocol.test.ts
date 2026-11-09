@@ -63,14 +63,14 @@ test('expired delta requests a new read-state and fenced full restore without ch
 test('delta handles renames, format changes, moves out of scope and deletion without mutating drafts', async () => {
   for (const mode of ['rename', 'format', 'unsupported-version', 'outside', 'delete']) {
     const base = { ...baseline(), storeRevision: '12' };
-    const change = { id: resourceId, key: mode === 'rename' ? 'search/active.json' : mode === 'outside' ? 'another-app/settings.json' : 'settings.json', format: mode === 'format' ? 'other.resource' : RESOURCE_FORMAT, version: 2, deleted: mode === 'delete', storeRevision: '13' };
+    const change = { id: resourceId, key: mode === 'rename' ? 'secret/autolock.json' : mode === 'outside' ? 'another-app/settings.json' : 'settings.json', format: mode === 'format' ? 'other.resource' : RESOURCE_FORMAT, version: 2, deleted: mode === 'delete', storeRevision: '13' };
     let bodies = 0;
     const client: Client = async <T>(path: string) => {
       if (path === '/read-state') return { storeRevision: '13' } as T;
       if (path.startsWith('/resources/changes')) return { sinceRevision: '12', targetRevision: '13', items: [change], nextCursor: null } as T;
       assert.equal(path, '/resources/batch-read');
       bodies++;
-      return { items: [{ id: resourceId, requestedVersion: 2, status: 'ok', resource: { summary: { ...change, formatVersion: mode === 'unsupported-version' ? 2 : 1, kind: 'json' }, jsonContent: { value: 'bing' }, attachmentIds: [] } }], nextOffset: null } as T;
+      return { items: [{ id: resourceId, requestedVersion: 2, status: 'ok', resource: { summary: { ...change, formatVersion: mode === 'unsupported-version' ? 2 : 1, kind: 'json' }, jsonContent: { value: mode === 'rename' ? false : 'bing' }, attachmentIds: [] } }], nextOffset: null } as T;
     };
     const loaded = await loadResources(client, async () => new ArrayBuffer(0), deltaCaps, new Map(), [], base);
     assert.equal(loaded.records.has('settings.json'), false);
@@ -158,7 +158,7 @@ test('batch rejects invalid continuations, missing items, mismatched versions an
 
 test('first read batches current bodies and resumes relative nextOffset under the same fence', async () => {
   const paths: string[] = [];
-  const summaries = ['settings.json', 'wallpaper.json', 'search/active.json'].map((key, index) => ({ id: `${index + 1}1111111-1111-4111-8111-111111111111`, key, version: 1, format: RESOURCE_FORMAT, formatVersion: 1, kind: 'json' }));
+  const summaries = ['settings.json', 'wallpaper.json', 'secret/autolock.json'].map((key, index) => ({ id: `${index + 1}1111111-1111-4111-8111-111111111111`, key, version: 1, format: RESOURCE_FORMAT, formatVersion: 1, kind: 'json' }));
   const inputs: string[][] = [];
   const client: Client = async <T>(path: string, options?: RequestInit) => {
     paths.push(path);

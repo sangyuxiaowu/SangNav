@@ -7,7 +7,7 @@ const collections: Record<string, string> = {
   sangnav_secret_links: 'secret/links', sangnav_secret_categories: 'secret/categories',
 };
 const singles: Record<string, string> = {
-  sangnav_engines: 'search/engines.json', sangnav_active_engine: 'search/active.json',
+  sangnav_engines: 'search/engines.json',
   sangnav_secret_pattern: 'secret/pattern.json',
   sangnav_secret_autolock: 'secret/autolock.json',
 };

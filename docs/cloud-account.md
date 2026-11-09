@@ -16,7 +16,7 @@
 | `links/order.json`、`categories/order.json` | 顺序及完整性清单 |
 | `secret/links/...`、`secret/categories/...` | 私密书签、分类和顺序 |
 | `secret/pattern.json`、`secret/autolock.json` | 图案锁及自动锁定 |
-| `search/engines.json`、`search/active.json` | 搜索配置 |
+| `search/engines.json` | 搜索引擎配置 |
 
 搜索历史提示仅在本机按账号隔离保存，不参与配置草稿。访问与搜索统计分别进入 `analytics.visits`、`analytics.searches` 通用事件流，不再生成普通资源或日分片。本次按新应用结构接入新空间，不提供旧云统计格式迁移。
 
@@ -35,6 +35,8 @@
 ## 事件与偏好统计
 
 点击、搜索先同步将稳定 eventId、毫秒 eventTime 和完整 payload 保存到按空间/账号隔离的本机持久队列，之后后台批量 POST 根数组。正常操作不等待上传，不改配置 dirty 状态，也不触发配置的 beforeunload 离页保护。搜索历史同样不进入配置保存。真正未保存的书签、分类或设置编辑仍有离页保护。
+
+当前搜索引擎仅作为页面内的临时状态，每次打开默认使用列表中第一个启用的引擎；临时切换不写本地缓存或云端草稿，也不触发离页确认。引擎列表、排序和启停仍属于持久配置。重复写入语义相同的值不生成待保存状态。若存在配置编辑、本机草稿保存失败、完整恢复/暂存计划，或处于冲突、结果待确认状态，则保留离页保护；不把尚未确认的云端提交显示为已保存。
 
 不能直接使用 sendBeacon：事件 API 需要 Authorization Bearer 头，而 sendBeacon 不能自定义该头。页面隐藏/离开时使用带授权的 fetch keepalive 尽力发送小于 48,000 字节的批次，正常后台上传遵循运行时条数/UTF-8 字节限额；不依赖关页上传成功。网络错误和 5xx 原 ID 有界退避重传，429 持久保存 Retry-After，只有 acceptedCount + duplicateCount 完整确认后才移除队列项。400/409/413 不盲目自动循环，保留整批并在统计页显示状态。断开或更换账号不会把原队列发到新空间。
 

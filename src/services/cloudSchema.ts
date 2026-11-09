@@ -18,7 +18,7 @@ export function validateCloudValues(values: Record<string, unknown>) {
     } else if (key === 'sangnav_engines') {
       valid = Array.isArray(value) && value.length > 0 && list(value, item => strings(item, ['id', 'name', 'url', 'iconName', 'placeholder', 'shortcut']) && optional(item, 'color', 'string') && optional(item, 'enabled', 'boolean'));
     } else if (key === 'sangnav_settings') {
-      valid = object(value) && strings(value, ['theme', 'defaultEngineId', 'wallpaperPreset'])
+      valid = object(value) && strings(value, ['theme', 'wallpaperPreset'])
         && ['dark', 'midnight', 'light', 'emerald', 'amber', 'cyber'].includes(value.theme as string)
         && [3, 4, 5, 6].includes(value.columnsCount as number)
         && ['openInNewTab', 'showPinnedDock', 'showWeatherInHero', 'showClock'].every(field => typeof value[field] === 'boolean')
@@ -32,8 +32,7 @@ export function validateCloudValues(values: Record<string, unknown>) {
     } else if (key === 'sangnav_analytics_visits' || key === 'sangnav_analytics_searches') {
       const fields = key === 'sangnav_analytics_visits' ? ['linkId', 'title', 'url', 'domain', 'categoryId', 'dateStr'] : ['query', 'engineId', 'engineName', 'dateStr'];
       valid = list(value, item => strings(item, fields) && ['timestamp', 'hour', 'dayOfWeek'].every(field => number(item[field])));
-    } else if (key === 'sangnav_active_engine') valid = typeof value === 'string';
-    else if (key === 'sangnav_secret_autolock') valid = typeof value === 'boolean';
+    } else if (key === 'sangnav_secret_autolock') valid = typeof value === 'boolean';
     if (!valid) throw new Error(`云端字段 ${key} 无效，已保留当前数据。`);
   }
 }

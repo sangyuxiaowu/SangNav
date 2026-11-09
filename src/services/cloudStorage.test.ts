@@ -67,7 +67,7 @@ test('resource round-trip, isolated changes, capability checks and transaction l
 });
 
 test('default navigation can initialize under the real 50-operation limit without splitting related groups', () => {
-  const values = { sangnav_links: DEFAULT_LINKS, sangnav_categories: DEFAULT_CATEGORIES, sangnav_secret_links: DEFAULT_SECRET_LINKS, sangnav_secret_categories: DEFAULT_SECRET_CATEGORIES, sangnav_settings: DEFAULT_SETTINGS, sangnav_engines: DEFAULT_SEARCH_ENGINES, sangnav_active_engine: 'bing', sangnav_search_history: [], sangnav_secret_pattern: null, sangnav_secret_autolock: false };
+  const values = { sangnav_links: DEFAULT_LINKS, sangnav_categories: DEFAULT_CATEGORIES, sangnav_secret_links: DEFAULT_SECRET_LINKS, sangnav_secret_categories: DEFAULT_SECRET_CATEGORIES, sangnav_settings: DEFAULT_SETTINGS, sangnav_engines: DEFAULT_SEARCH_ENGINES, sangnav_search_history: [], sangnav_secret_pattern: null, sangnav_secret_autolock: false };
   const changes = diffDocuments(splitDocuments(values), new Map(), new Map());
   assert(changes.length > 50);
   const batches = planBatches(changes, capabilities);
@@ -90,7 +90,11 @@ test('attachment validation preserves the known ID after integrity failure', asy
 test('workspace resources HTTP contract, incremental saves, drafts, renewal and attachments', async context => {
   const local = new Map<string, string>();
   const handlers = new Map<string, EventListener[]>();
-  Object.defineProperty(globalThis, 'localStorage', { value: { get length() { return local.size; }, key: (index: number) => [...local.keys()][index] ?? null, getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => local.set(key, value), removeItem: (key: string) => local.delete(key) }, configurable: true });
+  let failDraftPersistence = false;
+  Object.defineProperty(globalThis, 'localStorage', { value: { get length() { return local.size; }, key: (index: number) => [...local.keys()][index] ?? null, getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => {
+    if (failDraftPersistence && key.startsWith('sangnav_cloud_draft:')) throw new Error('draft storage unavailable');
+    local.set(key, value);
+  }, removeItem: (key: string) => local.delete(key) }, configurable: true });
   Object.defineProperty(globalThis, 'window', { value: { addEventListener(type: string, handler: EventListener) { handlers.set(type, [...handlers.get(type) || [], handler]); } }, configurable: true });
   const cloud = await import('./cloudStorage');
   type Stored = { id: string; version: number; body: ResourceBody };
@@ -286,9 +290,13 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
   const url = `${base}${workspaceId}`;
   const data = () => spaces.get(workspaceId)!;
   const content = (key: string) => (data().get(key)!.body.jsonContent as { value: unknown }).value;
-  const historyKey = 'sangnav_active_engine';
+  const readPreset = () => cloud.readValue('sangnav_settings', DEFAULT_SETTINGS).wallpaperPreset;
+  const writePreset = (wallpaperPreset: string) => cloud.writeValue('sangnav_settings', {
+    ...cloud.readValue('sangnav_settings', DEFAULT_SETTINGS), wallpaperPreset,
+  }, DEFAULT_SETTINGS);
+  const storedPreset = () => (content('wallpaper.json') as { wallpaperPreset: string }).wallpaperPreset;
   const login = (username = 'alice', workspace = url, importLocal = false) => cloud.loginCloud(workspace, username, 'test-only-password', importLocal, {});
-  const defaults = { sangnav_links: DEFAULT_LINKS, sangnav_categories: DEFAULT_CATEGORIES, sangnav_engines: DEFAULT_SEARCH_ENGINES, sangnav_settings: DEFAULT_SETTINGS, sangnav_search_history: [], sangnav_active_engine: 'bing', sangnav_secret_links: [], sangnav_secret_categories: [], sangnav_secret_pattern: null, sangnav_secret_autolock: false, sangnav_analytics_visits: [], sangnav_analytics_searches: [] };
+  const defaults = { sangnav_links: DEFAULT_LINKS, sangnav_categories: DEFAULT_CATEGORIES, sangnav_engines: DEFAULT_SEARCH_ENGINES, sangnav_settings: DEFAULT_SETTINGS, sangnav_search_history: [], sangnav_secret_links: [], sangnav_secret_categories: [], sangnav_secret_pattern: null, sangnav_secret_autolock: false, sangnav_analytics_visits: [], sangnav_analytics_searches: [] };
   for (const [key, value] of Object.entries(defaults)) cloud.readValue(key, value);
   try {
     await context.test('checks capabilities and never writes when unsupported', async () => {
@@ -352,11 +360,11 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       cloud.writeValue('sangnav_secret_categories', [], []);
     });
     await context.test('initializes independent resources and isolates one changed bookmark', async () => {
-      cloud.writeValue(historyKey, 'local-only', 'bing');
+      writePreset('local-only');
       await login('alice', url, true);
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'saved');
-      assert.equal(content('search/active.json'), 'local-only');
+      assert.equal(storedPreset(), 'local-only');
       assert.equal(content('secret/pattern.json'), null);
       assert(![...data().keys()].some(key => key.includes('users/')));
       assert.equal(content('app.json') && data().get('app.json')!.body.format, RESOURCE_FORMAT);
@@ -368,7 +376,56 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       await cloud.saveCloud();
       assert.deepEqual(commits.at(-1)!.map(item => item.resource?.key), [`links/${first.id}.json`]);
       assert.equal(commits.at(-1)![0].expectedVersion, 1);
-      assert.equal(local.get(historyKey), '"local-only"');
+      assert.equal(JSON.parse(local.get('sangnav_settings')!).wallpaperPreset, 'local-only');
+    });
+    await context.test('unchanged writes do not interrupt navigation, but real edits remain protected', async () => {
+      const originalPreset = readPreset();
+      const before = commits.length;
+      writePreset(originalPreset);
+      assert.equal(cloud.getCloudState().status, 'saved');
+      assert.equal(commits.length, before);
+
+      writePreset('changed-preset');
+      assert.equal(cloud.getCloudState().status, 'pending');
+      const leaving = new Event('beforeunload', { cancelable: true });
+      for (const handler of handlers.get('beforeunload') || []) handler(leaving);
+      assert.equal(leaving.defaultPrevented, true);
+      const draftKey = [...local.keys()].find(key => key.startsWith('sangnav_cloud_draft:') && key.includes('AbCdEf1234_-'))!;
+      assert.equal(JSON.parse(local.get(draftKey)!).snapshot.values.sangnav_settings.wallpaperPreset, 'changed-preset');
+
+      failDraftPersistence = true;
+      try {
+        const blocked = new Event('beforeunload', { cancelable: true });
+        for (const handler of handlers.get('beforeunload') || []) handler(blocked);
+        assert.equal(blocked.defaultPrevented, true);
+      } finally { failDraftPersistence = false; }
+      await cloud.saveCloud();
+      assert.equal(storedPreset(), 'changed-preset');
+
+      const links = cloud.readValue('sangnav_links', DEFAULT_LINKS);
+      cloud.writeValue('sangnav_links', structuredClone(links), DEFAULT_LINKS);
+      const settings = cloud.readValue('sangnav_settings', DEFAULT_SETTINGS);
+      cloud.writeValue('sangnav_settings', structuredClone(settings), DEFAULT_SETTINGS);
+      cloud.writeValue('sangnav_categories', structuredClone(cloud.readValue('sangnav_categories', DEFAULT_CATEGORIES)), DEFAULT_CATEGORIES);
+      cloud.writeValue('sangnav_engines', structuredClone(cloud.readValue('sangnav_engines', DEFAULT_SEARCH_ENGINES)), DEFAULT_SEARCH_ENGINES);
+      assert.equal(cloud.getCloudState().status, 'saved');
+      const beforeSettings = commits.length;
+      await cloud.saveCloud();
+      assert.equal(commits.length, beforeSettings);
+      cloud.writeValue('sangnav_settings', { ...settings, showClock: !settings.showClock }, DEFAULT_SETTINGS);
+      const protectedSettings = new Event('beforeunload', { cancelable: true });
+      for (const handler of handlers.get('beforeunload') || []) handler(protectedSettings);
+      assert.equal(protectedSettings.defaultPrevented, true);
+      await cloud.saveCloud();
+      cloud.writeValue('sangnav_settings', settings, DEFAULT_SETTINGS);
+      await cloud.saveCloud();
+      writePreset(originalPreset);
+      cloud.writeValue('sangnav_links', [{ ...links[0], title: 'Edited alongside wallpaper change' }, ...links.slice(1)], DEFAULT_LINKS);
+      const protectedEdit = new Event('beforeunload', { cancelable: true });
+      for (const handler of handlers.get('beforeunload') || []) handler(protectedEdit);
+      assert.equal(protectedEdit.defaultPrevented, true);
+      await cloud.saveCloud();
+      assert.equal(cloud.getCloudState().status, 'saved');
     });
     await context.test('startup serves cached bookmarks before the network and preserves edits while loading', async () => {
       const account = (await recallAccount())!;
@@ -385,20 +442,20 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
         assert.equal(cloud.isCloudActive(), true);
         assert.deepEqual(cloud.readValue('sangnav_links', []), cachedLinks);
         const before = commits.length;
-        cloud.writeValue(historyKey, 'edited-during-startup', 'bing');
+        writePreset('edited-during-startup');
         await cloud.saveCloud();
         assert.equal(commits.length, before);
-        assert.equal(cloud.readValue(historyKey, ''), 'edited-during-startup');
+        assert.equal(readPreset(), 'edited-during-startup');
       } finally {
         release();
         pauseCapabilities = null;
         onCapabilities = null;
         await restoring;
       }
-      assert.equal(cloud.readValue(historyKey, ''), 'edited-during-startup');
+      assert.equal(readPreset(), 'edited-during-startup');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'saved');
-      assert.equal(content('search/active.json'), 'edited-during-startup');
+      assert.equal(storedPreset(), 'edited-during-startup');
     });
     await context.test('startup network failure retains cached navigation and can reconnect without a reload', async () => {
       const account = (await recallAccount())!;
@@ -411,25 +468,25 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       assert.equal(cloud.getCloudState().status, 'error');
       assert.equal(cloud.isCloudActive(), true);
       assert.deepEqual(cloud.readValue('sangnav_links', []), cachedLinks);
-      cloud.writeValue(historyKey, 'edited-offline', 'bing');
+      writePreset('edited-offline');
       await cloud.reconcileCloud(false);
       assert.equal(cloud.getCloudState().status, 'saved');
-      assert.equal(content('search/active.json'), 'edited-offline');
+      assert.equal(storedPreset(), 'edited-offline');
     });
     await context.test('same URL shares data across accounts and different URLs are isolated', async () => {
-      cloud.writeValue(historyKey, 'shared-workspace', 'bing');
+      writePreset('shared-workspace');
       await cloud.saveCloud();
       await cloud.logoutCloud();
       await login('bob');
-      assert.equal(cloud.readValue(historyKey, ''), 'shared-workspace');
+      assert.equal(readPreset(), 'shared-workspace');
       assert(reads.some(query => query.includes('page=2')));
       await cloud.logoutCloud();
       await login('alice', `${base}ZyXwVu9876_-`);
-      assert.equal(cloud.readValue(historyKey, ''), 'bing');
+      assert.equal(readPreset(), DEFAULT_SETTINGS.wallpaperPreset);
       await cloud.saveCloud();
       await cloud.logoutCloud();
       await login();
-      assert.equal(cloud.readValue(historyKey, ''), 'shared-workspace');
+      assert.equal(readPreset(), 'shared-workspace');
     });
     await context.test('statistics and search history never dirty configuration or block navigation', async () => {
       const analytics = await import('./analyticsDb');
@@ -477,7 +534,7 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       const remote = data().get('settings.json')!;
       remote.version++;
       (remote.body.jsonContent as { value: Record<string, unknown> }).value.showClock = false;
-      cloud.writeValue(historyKey, 'independent-edit', 'bing');
+      writePreset('independent-edit');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'saved');
       assert.equal((content('settings.json') as Record<string, unknown>).showClock, false);
@@ -486,17 +543,17 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       assert.equal(cloud.readValue('sangnav_settings', DEFAULT_SETTINGS).showClock, false);
     });
     await context.test('never overwrites a reserved key occupied by an unknown format', async () => {
-      const history = data().get('search/active.json')!;
-      history.body.format = 'future.application';
+      const wallpaper = data().get('wallpaper.json')!;
+      wallpaper.body.format = 'future.application';
       await cloud.logoutCloud();
       await login();
       const before = commits.length;
-      cloud.writeValue(historyKey, 'must-not-overwrite', 'bing');
+      writePreset('must-not-overwrite');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'error');
       assert.equal(commits.length, before);
-      assert.equal(data().get('search/active.json')!.body.format, 'future.application');
-      history.body.format = RESOURCE_FORMAT;
+      assert.equal(data().get('wallpaper.json')!.body.format, 'future.application');
+      wallpaper.body.format = RESOURCE_FORMAT;
       await cloud.reconcileCloud(true);
     });
     await context.test('deletes a bookmark with its order and creates a new UUID when restored', async () => {
@@ -516,28 +573,28 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       assert.equal(data().get(key)!.version, 1);
     });
     await context.test('retains conflict drafts, including after logout and re-login', async () => {
-      const remote = data().get('search/active.json')!;
+      const remote = data().get('wallpaper.json')!;
       remote.version++;
-      remote.body.jsonContent = { value: 'other-device' };
-      cloud.writeValue(historyKey, 'draft', 'bing');
+      remote.body.jsonContent = { value: { ...content('wallpaper.json') as object, wallpaperPreset: 'other-device' } };
+      writePreset('draft');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'conflict');
       await cloud.logoutCloud();
       await login('bob');
-      assert.equal(cloud.readValue(historyKey, ''), 'other-device');
+      assert.equal(readPreset(), 'other-device');
       await cloud.logoutCloud();
       await login();
-      assert.equal(cloud.readValue(historyKey, ''), 'draft');
+      assert.equal(readPreset(), 'draft');
       const before = commits.length;
       await cloud.reconcileCloud(false);
       assert.equal(cloud.getCloudState().status, 'conflict');
       assert.equal(commits.length, before);
       await cloud.reconcileCloud(true);
-      assert.equal(cloud.readValue(historyKey, ''), 'other-device');
+      assert.equal(readPreset(), 'other-device');
     });
     await context.test('checks uncertain results instead of replaying committed writes', async () => {
       failAfter = true;
-      cloud.writeValue(historyKey, 'committed-response-lost', 'bing');
+      writePreset('committed-response-lost');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'unconfirmed');
       const before = commits.length;
@@ -547,20 +604,20 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       assert.equal(cloud.getCloudState().status, 'saved');
       assert.equal(commits.length, before);
       failBefore = true;
-      cloud.writeValue(historyKey, 'safe-retry', 'bing');
+      writePreset('safe-retry');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'unconfirmed');
       await cloud.logoutCloud();
       await login();
       assert.equal(cloud.getCloudState().status, 'unconfirmed');
       const pendingCommits = commits.length;
-      cloud.writeValue(historyKey, 'safe-retry-after-edit', 'bing');
+      writePreset('safe-retry-after-edit');
       assert.equal(cloud.getCloudState().status, 'unconfirmed');
       await cloud.saveCloud();
       assert.equal(commits.length, pendingCommits);
       await cloud.reconcileCloud(false);
       assert.equal(cloud.getCloudState().status, 'saved');
-      assert.equal(content('search/active.json'), 'safe-retry-after-edit');
+      assert.equal(storedPreset(), 'safe-retry-after-edit');
     });
     await context.test('related category deletion and link changes are atomic', async () => {
       const originalCategories = cloud.readValue('sangnav_categories', DEFAULT_CATEGORIES);
@@ -581,15 +638,15 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       let release!: () => void;
       pauseCommit = new Promise(resolve => { release = resolve; });
       const committed = new Promise<void>(resolve => { onCommit = resolve; });
-      cloud.writeValue(historyKey, 'first', 'bing');
+      writePreset('first');
       const saving = cloud.saveCloud();
       await committed;
-      cloud.writeValue(historyKey, 'second', 'bing');
+      writePreset('second');
       release();
       await saving;
       assert.equal(cloud.getCloudState().status, 'pending');
       await cloud.saveCloud();
-      assert.equal(content('search/active.json'), 'second');
+      assert.equal(storedPreset(), 'second');
     });
     await context.test('wallpapers are separate verified attachments, reused after failed commits', async () => {
       const image = `data:image/png;base64,${Buffer.from('test-image-bytes').toString('base64')}`;
@@ -621,7 +678,7 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       await cloud.logoutCloud();
       await login();
       const before = uploadCount;
-      cloud.writeValue(historyKey, 'x'.repeat(200), 'bing');
+      writePreset('x'.repeat(200));
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'error');
       assert.equal(uploadCount, before);
@@ -638,7 +695,7 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
       await cloud.restoreCloudAccount();
       assert.equal(loginCount, before);
       revoked.add((await recallAccount())!.session.accessToken);
-      cloud.writeValue(historyKey, 'renewed', 'bing');
+      writePreset('renewed');
       await cloud.saveCloud();
       assert.equal(loginCount, before + 1);
       assert.equal(cloud.getCloudState().status, 'saved');
@@ -653,11 +710,11 @@ test('workspace resources HTTP contract, incremental saves, drafts, renewal and 
     await context.test('stops credential retries after password rejection and preserves drafts', async () => {
       rejectLogin = true;
       revoked.add((await recallAccount())!.session.accessToken);
-      cloud.writeValue(historyKey, 'draft-on-password-reset', 'bing');
+      writePreset('draft-on-password-reset');
       await cloud.saveCloud();
       assert.equal(cloud.getCloudState().status, 'expired');
       assert.equal(await recallAccount(), null);
-      assert.equal(cloud.readValue(historyKey, ''), 'draft-on-password-reset');
+      assert.equal(readPreset(), 'draft-on-password-reset');
       await cloud.logoutCloud();
       rejectLogin = false;
     });

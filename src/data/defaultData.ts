@@ -525,7 +525,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   faviconProvider: 'icon-horse',
   openInNewTab: false,
-  defaultEngineId: 'bing',
   columnsCount: 4,
   showPinnedDock: true,
   showWeatherInHero: true,

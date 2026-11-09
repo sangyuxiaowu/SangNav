@@ -319,14 +319,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return e;
     });
     onUpdateEngines(next);
-
-    // If default engine is disabled, change default to first remaining enabled engine
-    if (settings.defaultEngineId === id && isCurrentlyEnabled) {
-      const remaining = next.find(e => e.id !== id && e.enabled !== false);
-      if (remaining) {
-        onUpdateSettings({ ...settings, defaultEngineId: remaining.id });
-      }
-    }
   };
 
   // Add custom search engine with custom placeholder & color
@@ -415,11 +407,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (engines.length <= 1) return;
     const next = engines.filter((e) => e.id !== id);
     onUpdateEngines(next);
-    if (settings.defaultEngineId === id) {
-      const fallback = next.find(e => e.enabled !== false) || next[0];
-      onUpdateSettings({ ...settings, defaultEngineId: fallback.id });
-    }
   };
+
+  const firstEngineId = (engines.find(engine => engine.enabled !== false) || engines[0])?.id;
 
   const themes: { id: ThemeMode; name: string; bgClass: string; borderClass: string }[] = [
     { id: 'dark', name: '深邃暗夜', bgClass: 'bg-neutral-900', borderClass: 'border-neutral-700' },
@@ -946,25 +936,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 4: Search Engines */}
           {activeTab === 'search' && (
             <div className="space-y-5">
-              {/* Default Engine */}
-              <div className="p-4 rounded-2xl bg-theme-base border border-theme-default space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="font-semibold text-theme-primary">默认搜索引擎</label>
-                  <span className="text-[11px] text-theme-muted">启动与回车搜索优先使用的引擎</span>
-                </div>
-                <select
-                  value={settings.defaultEngineId}
-                  onChange={(e) => onUpdateSettings({ ...settings, defaultEngineId: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-theme-surface border border-theme-default focus:border-blue-500 text-theme-primary text-xs focus:outline-none shadow-xs"
-                >
-                  {engines.map((e) => (
-                    <option key={e.id} value={e.id} className="bg-theme-surface text-theme-primary">
-                      {e.name} {e.enabled === false ? '（已停用）' : ''} - {e.url.substring(0, 45)}...
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Existing Engines with Reordering & Enable Slider */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1169,7 +1140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   <span className="px-1.5 py-0.5 rounded-md bg-theme-surface border border-theme-subtle font-mono text-[10px] text-theme-muted">
                                     {eng.shortcut}
                                   </span>
-                                  {eng.id === settings.defaultEngineId && (
+                                  {eng.id === firstEngineId && (
                                     <span className="text-[10px] text-blue-500 bg-blue-500/10 px-1.5 py-0.5 rounded-md font-medium">
                                       默认
                                     </span>

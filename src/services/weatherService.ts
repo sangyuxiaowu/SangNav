@@ -1,7 +1,80 @@
 import { WeatherData } from '../types/navigation';
 
 const WEATHER_CACHE_KEY = 'sangnav_weather_cache_cma_v3';
+const LOCATION_CACHE_KEY = 'sangnav_weather_location_v1';
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes cache
+interface WeatherLocation {
+  lat: number;
+  lon: number;
+}
+
+function getCachedLocation(): WeatherLocation | null {
+  try {
+    const location = JSON.parse(localStorage.getItem(LOCATION_CACHE_KEY) || 'null');
+    if (location && Number.isFinite(location.lat) && Math.abs(location.lat) <= 90 &&
+      Number.isFinite(location.lon) && Math.abs(location.lon) <= 180) {
+      return { lat: location.lat, lon: location.lon };
+    }
+  } catch {}
+  return null;
+}
+
+function requestWeatherLocation(maximumAge: number): Promise<WeatherLocation> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('当前浏览器不支持定位'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(2));
+        const lon = Number(position.coords.longitude.toFixed(2));
+        if (!Number.isFinite(lat) || Math.abs(lat) > 90 ||
+          !Number.isFinite(lon) || Math.abs(lon) > 180) {
+          reject(new Error('未能获取有效位置'));
+          return;
+        }
+        resolve({ lat, lon });
+      },
+      (error) => reject(new Error(error.code === 1 ? '定位权限被拒绝，请检查站点权限' :
+        error.code === 3 ? '定位超时，请重试' : '暂时无法获取位置，请重试')),
+      { timeout: 10000, maximumAge }
+    );
+  });
+}
+
+async function requestIpWeatherLocation(): Promise<WeatherLocation & { cityName: string }> {
+  const cityData = await fetchJsonWithFallback<CMAWeatherCityResponse>(
+    `https://data.cma.cn/api/weatherForecast/getCurrentCity?_t=${Date.now()}`,
+    `/api/cma/weatherForecast/getCurrentCity?_t=${Date.now()}`,
+    6000
+  );
+  const data = cityData?.data;
+  const lat = data?.lat == null || String(data.lat).trim() === '' ? NaN : Number(data.lat);
+  const lon = data?.lon == null || String(data.lon).trim() === '' ? NaN : Number(data.lon);
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90 ||
+    !Number.isFinite(lon) || Math.abs(lon) > 180) {
+    throw new Error('IP 定位暂不可用，请重试');
+  }
+  return { lat, lon, cityName: data?.cname || '' };
+}
+
+export async function updateWeatherLocation(): Promise<WeatherLocation & { source: 'geolocation' | 'ip' }> {
+  let location: WeatherLocation;
+  try {
+    location = await requestWeatherLocation(0);
+  } catch {
+    const ipLocation = await requestIpWeatherLocation();
+    return { lat: ipLocation.lat, lon: ipLocation.lon, source: 'ip' };
+  }
+  try {
+    localStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(location));
+  } catch {
+    throw new Error('无法保存位置，请检查浏览器存储设置');
+  }
+  return { ...location, source: 'geolocation' };
+}
+
 const WIND_DIRECTION_LABELS: Record<string, string> = {
   N: '北风',
   NNE: '北偏东风',
@@ -231,46 +304,30 @@ export async function fetchWeather(
     let lon = customLon;
     let cityName = '';
 
-    // 2. If lat & lon not provided, try browser geolocation first, then CMA getCurrentCity
+    // 2. Reuse saved coordinates, then try browser geolocation and CMA getCurrentCity
     if (lat === undefined || lon === undefined) {
-      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      const cachedLocation = getCachedLocation();
+      if (cachedLocation) {
+        lat = cachedLocation.lat;
+        lon = cachedLocation.lon;
+      } else {
         try {
-          const coords = await new Promise<{ lat: number; lon: number }>((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error('timeout')), 2500);
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                clearTimeout(timeout);
-                resolve({
-                  lat: Number(pos.coords.latitude.toFixed(2)),
-                  lon: Number(pos.coords.longitude.toFixed(2)),
-                });
-              },
-              (err) => {
-                clearTimeout(timeout);
-                reject(err);
-              },
-              { timeout: 2500, maximumAge: 60000 }
-            );
-          });
+          const coords = await requestWeatherLocation(60000);
           lat = coords.lat;
           lon = coords.lon;
+          try {
+            localStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(coords));
+          } catch {}
         } catch {
           // Geolocation rejected or timed out, continue to CMA getCurrentCity
         }
       }
 
       if (lat === undefined || lon === undefined) {
-        const cityData = await fetchJsonWithFallback<CMAWeatherCityResponse>(
-          `https://data.cma.cn/api/weatherForecast/getCurrentCity?_t=${Date.now()}`,
-          `/api/cma/weatherForecast/getCurrentCity?_t=${Date.now()}`,
-          6000
-        );
-
-        if (cityData?.data?.lat !== undefined && cityData?.data?.lon !== undefined) {
-          lat = Number(cityData.data.lat);
-          lon = Number(cityData.data.lon);
-          cityName = cityData.data.cname || '';
-        }
+        const ipLocation = await requestIpWeatherLocation();
+        lat = ipLocation.lat;
+        lon = ipLocation.lon;
+        cityName = ipLocation.cityName;
       }
     }
 

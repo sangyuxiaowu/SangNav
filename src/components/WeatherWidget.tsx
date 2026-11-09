@@ -13,6 +13,7 @@ import {
   RotateCw, 
   AlertTriangle, 
   MapPin, 
+  LocateFixed,
   X,
   Thermometer,
   CloudSun,
@@ -26,11 +27,12 @@ import {
   Calendar
 } from 'lucide-react';
 import { WeatherData } from '../types/navigation';
+import { updateWeatherLocation } from '../services/weatherService';
 
 interface WeatherWidgetProps {
   weather: WeatherData | null;
   loading: boolean;
-  onRefresh: (force?: boolean) => Promise<boolean>;
+  onRefresh: (force?: boolean, location?: { lat: number; lon: number }) => Promise<boolean>;
   variant?: 'hero' | 'header';
 }
 
@@ -159,10 +161,41 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
 
   const [refreshSuccess, setRefreshSuccess] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationResult, setLocationResult] = useState<{ message: string; failed: boolean } | null>(null);
+
+  const handleUpdateLocation = async () => {
+    if (locating || refreshing) return;
+    setLocating(true);
+    setLocationResult(null);
+    setRefreshSuccess(false);
+    setRefreshFailed(false);
+    let saved = false;
+    try {
+      const location = await updateWeatherLocation();
+      const usingIp = location.source === 'ip';
+      saved = !usingIp;
+      const refreshed = await onRefresh(true, location);
+      setLocationResult({
+        message: usingIp
+          ? refreshed ? '浏览器定位不可用，已使用 IP 定位更新天气' : 'IP 定位成功，天气刷新失败'
+          : refreshed ? '位置已更新并保存' : '位置已保存，天气刷新失败',
+        failed: !refreshed,
+      });
+    } catch (error) {
+      setLocationResult({
+        message: saved ? '位置已保存，天气刷新失败' :
+          error instanceof Error ? error.message : '更新定位失败，请重试',
+        failed: true,
+      });
+    } finally {
+      setLocating(false);
+    }
+  };
 
   const handleManualRefresh = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (refreshing) return;
+    if (refreshing || locating) return;
     setRefreshing(true);
     setRefreshSuccess(false);
     setRefreshFailed(false);
@@ -415,11 +448,21 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleUpdateLocation}
+                  disabled={locating || refreshing}
+                  aria-label="更新定位"
+                  title={locating ? '正在更新定位' : '更新定位'}
+                  className="w-7 h-7 rounded-lg text-theme-muted hover:text-theme-primary hover:bg-theme-surface-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait flex items-center justify-center"
+                >
+                  <LocateFixed className={`w-4 h-4 ${locating ? 'animate-pulse text-blue-500' : ''}`} />
+                </button>
                 <button
                   type="button"
                   onClick={handleManualRefresh}
-                  disabled={refreshing}
+                  disabled={refreshing || locating}
                   className={`p-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
                     refreshSuccess
                       ? 'text-emerald-500 bg-emerald-500/15'
@@ -439,6 +482,14 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
                 </button>
               </div>
             </div>
+
+            {(locating || locationResult) && (
+              <div role="status" className={`text-xs break-words ${
+                locating ? 'text-theme-muted' : locationResult?.failed ? 'text-rose-500' : 'text-emerald-500'
+              }`}>
+                {locating ? '正在更新定位与天气...' : locationResult?.message}
+              </div>
+            )}
 
             {/* Rotating Single-Line Notice Ticker */}
             {notices.length > 0 && (

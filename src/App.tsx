@@ -133,9 +133,12 @@ export default function App() {
   const weatherCondition = displayWeather?.current.condition || displayWeather?.forecast[0]?.dayWeather || '';
 
   // Load weather on mount or manual refresh
-  const loadWeather = useCallback(async (forceRefresh = false): Promise<boolean> => {
+  const loadWeather = useCallback(async (
+    forceRefresh = false,
+    location?: { lat: number; lon: number }
+  ): Promise<boolean> => {
     try {
-      const data = await fetchWeather({ forceRefresh });
+      const data = await fetchWeather({ forceRefresh, ...location });
       setWeather(data);
       return data.fetchStatus === 'fresh';
     } catch (e) {

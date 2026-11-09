@@ -5,7 +5,7 @@ import { WeatherWidget } from './WeatherWidget';
 interface HeroSectionProps {
   weather: WeatherData | null;
   weatherLoading: boolean;
-  onRefreshWeather: (force?: boolean) => Promise<boolean>;
+  onRefreshWeather: (force?: boolean, location?: { lat: number; lon: number }) => Promise<boolean>;
   showWeatherInHero: boolean;
   onTriggerSecretMode?: () => void;
 }
